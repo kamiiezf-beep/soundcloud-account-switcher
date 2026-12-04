@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SoundCloud accounts</title>
+<style>
+  :root {
+    --bg: #121212;
+    --panel: #1b1b1b;
+    --line: #2f2f2f;
+    --text: #f2f2f2;
+    --dim: #9a9a9a;
+    --accent: #ff5500;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    width: 320px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  header {
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+  .sub { color: var(--dim); font-size: 11px; margin-top: 3px; }
+  .row { display: flex; gap: 6px; padding: 10px 14px; }
+  input[type="text"] {
+    flex: 1; min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 7px 9px;
+    font: inherit;
+  }
+  input[type="text"]:focus { outline: none; border-color: #4a4a4a; }
+  button {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 7px 10px;
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { border-color: #4a4a4a; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger:hover { border-color: #8a3a2a; color: #ffb4a2; }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; }
+  li {
+    border-top: 1px solid var(--line);
+    padding: 9px 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  li.active { background: #1f1a16; }
+  .meta { flex: 1; min-width: 0; }
+  .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .empty { padding: 18px 14px; color: var(--dim); text-align: center; }
+  footer {
+    padding: 9px 14px;
+    border-top: 1px solid var(--line);
+    color: var(--dim);
+    font-size: 11px;
+    min-height: 32px;
+  }
+  footer.err { color: #ff9c85; }
+  .tiny { font-size: 11px; padding: 5px 8px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>SoundCloud accounts</h1>
+    <div class="sub" id="sub">checking…</div>
+  </header>
+
+  <div class="row">
+    <input type="text" id="label" placeholder="Label for the account you're logged into">
+    <button class="primary" id="save">Save</button>
+  </div>
+
+  <ul id="list"></ul>
+
+  <footer id="status">Ready.</footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
