@@ -109,6 +109,10 @@ async function save() {
     say(reply.error || "save failed", true);
     return;
   }
+  if (reply.duplicate) {
+    say("Already saved as “" + reply.duplicate.label + "” — nothing new to save.");
+    return;
+  }
   labelEl.value = "";
   say("Saved “" + reply.account.label + "” (" + reply.account.cookieCount + " cookies).");
   await refresh();
@@ -125,7 +129,8 @@ async function switchTo(id, label) {
     return;
   }
   say(
-    "Now on " + reply.label + " — wrote " + reply.written + " cookies, reloaded " + reply.reloaded + " tab(s)."
+    "Now on " + reply.label + " — wrote " + reply.written + " cookies, reloaded " + reply.reloaded + " tab(s)." +
+      (reply.failed ? " " + reply.failed + " cookie(s) refused." : "")
   );
   await refresh();
 }

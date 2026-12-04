@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SoundCloud Account Switcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Save the SoundCloud account you are logged into, and jump between saved accounts with one click.",
   "permissions": ["cookies", "storage", "tabs", "scripting"],
   "host_permissions": [
