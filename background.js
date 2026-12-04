@@ -291,6 +291,131 @@ async function doStatus() {
   };
 }
 
+/* ----- export / import ----- */
+
+// A whole-jar backup. Every cookie, so a restore is complete - which also means
+// the file is every saved account at once. It is exactly as sensitive as the
+// accounts themselves.
+async function doExport() {
+  const state = await loadState();
+  return {
+    ok: true,
+    backup: {
+      format: "soundcloud-account-switcher",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      activeId: state.activeId,
+      accounts: state.accounts,
+    },
+  };
+}
+
+async function doImport(raw) {
+  let parsed;
+  try {
+    parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch (err) {
+    throw new Error("that file is not JSON");
+  }
+  if (!parsed || parsed.format !== "soundcloud-account-switcher") {
+    throw new Error("that is not a switcher backup");
+  }
+  if (!Array.isArray(parsed.accounts)) throw new Error("the backup has no account list");
+
+  const state = await loadState();
+  const known = new Set(state.accounts.map((a) => sessionValue(a.cookies || [])));
+  const knownIds = new Set(state.accounts.map((a) => a.id));
+
+  let added = 0;
+  let skipped = 0;
+  for (const account of parsed.accounts) {
+    if (!account || !Array.isArray(account.cookies) || !account.cookies.length) {
+      skipped += 1;
+      continue;
+    }
+    const fingerprint = sessionValue(account.cookies);
+    if (fingerprint && known.has(fingerprint)) {
+      skipped += 1;
+      continue;
+    }
+    if (account.id && knownIds.has(account.id)) {
+      skipped += 1;
+      continue;
+    }
+    const id = account.id && !knownIds.has(account.id) ? account.id : newId();
+    const entry = {
+      id,
+      label: String(account.label || "Imported").slice(0, 80),
+      savedAt: Number(account.savedAt) || Date.now(),
+      cookieCount: account.cookies.length,
+      cookies: account.cookies,
+    };
+    state.accounts.push(entry);
+    if (fingerprint) known.add(fingerprint);
+    knownIds.add(id);
+    added += 1;
+  }
+
+  await saveState(state.accounts, state.activeId);
+  return { ok: true, added, skipped, accounts: state.accounts.length };
+}
+
+/* ----- auto capture ----- */
+
+// Logging into a new account overwrites the session cookie that was there. If
+// that new session is not one we already hold, it is an account about to be
+// lost the moment it is switched away from - so take it without being asked.
+const AUTO_KEY = "autoCapture";
+let autoPending = null;
+
+async function autoCaptureEnabled() {
+  const blob = await chrome.storage.local.get(AUTO_KEY);
+  return blob[AUTO_KEY] !== false;
+}
+
+async function noteSessionChange() {
+  if (autoPending) {
+    clearTimeout(autoPending);
+  }
+  autoPending = setTimeout(async () => {
+    autoPending = null;
+    try {
+      if (!(await autoCaptureEnabled())) return;
+      const cookies = await snapshotCookies();
+      // A fresh login lands as a handful of cookies; a half-written jar with one
+      // or two in it is a logout in progress, not an account.
+      if (cookies.length < 3) return;
+      const fingerprint = sessionValue(cookies);
+      if (!fingerprint) return;
+      const state = await loadState();
+      const twin = state.accounts.find((a) => sessionValue(a.cookies) === fingerprint);
+      if (twin) return;
+      const label = (await activeTabLabel()) || "Account " + (state.accounts.length + 1);
+      state.accounts.push({
+        id: newId(),
+        label,
+        savedAt: Date.now(),
+        cookieCount: cookies.length,
+        cookies,
+        auto: true,
+      });
+      await saveState(state.accounts, state.accounts[state.accounts.length - 1].id);
+      console.info("[switcher] captured a new session:", label);
+    } catch (err) {
+      console.warn("[switcher] auto capture failed", err);
+    }
+  }, 2500);
+}
+
+chrome.cookies.onChanged.addListener((info) => {
+  if (!info || info.removed) return;
+  const name = info.cookie && info.cookie.name ? info.cookie.name : "";
+  if (!SESSION_COOKIE.test(name)) return;
+  const domain = (info.cookie && info.cookie.domain) || "";
+  if (domain.indexOf("soundcloud.com") === -1) return;
+  noteSessionChange();
+});
+
 /* ----- message router ----- */
 
 const ROUTES = {
@@ -299,10 +424,32 @@ const ROUTES = {
   switch: (msg) => doSwitch(msg.id),
   delete: (msg) => doDelete(msg.id),
   rename: (msg) => doRename(msg.id, msg.label),
+  export: () => doExport(),
+  import: (msg) => doImport(msg.backup),
+  autoCapture: async () => {
+    const on = await autoCaptureEnabled();
+    const next = !on;
+    await chrome.storage.local.set({ [AUTO_KEY]: next });
+    return { ok: true, autoCapture: next };
+  },
 };
 
 // Every mutation is serialised; status only reads, so it stays outside the lock.
-const MUTATIONS = new Set(["save", "switch", "delete", "rename"]);
+const MUTATIONS = new Set(["save", "switch", "delete", "rename", "import", "autoCapture"]);
+
+// Alt+Shift+1..3 jumps straight to the first three saved accounts, because the
+// whole point of saving a login is not having to open a popup to use it.
+chrome.commands.onCommand.addListener((command) => {
+  const match = /^switch-([1-3])$/.exec(command || "");
+  if (!match) return;
+  const index = Number(match[1]) - 1;
+  locked(async () => {
+    const state = await loadState();
+    const account = state.accounts[index];
+    if (!account) throw new Error("no account in slot " + (index + 1));
+    return doSwitch(account.id);
+  }).catch((err) => console.warn("[switcher] shortcut failed", err));
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   const handler = msg && ROUTES[msg.action];

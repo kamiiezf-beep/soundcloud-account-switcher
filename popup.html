@@ -73,6 +73,17 @@
   }
   footer.err { color: #ff9c85; }
   .tiny { font-size: 11px; padding: 5px 8px; }
+  .tools {
+    display: flex;
+    gap: 6px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    align-items: center;
+  }
+  .tools .grow { flex: 1; }
+  .tools .hint { color: var(--dim); font-size: 11px; }
+  .tools button.on { border-color: var(--accent); color: var(--accent); }
+  #file { display: none; }
 </style>
 </head>
 <body>
@@ -87,6 +98,14 @@
   </div>
 
   <ul id="list"></ul>
+
+  <div class="tools">
+    <button class="tiny" id="export">Export</button>
+    <button class="tiny" id="import">Import</button>
+    <span class="grow"></span>
+    <button class="tiny" id="auto" title="Save every new session the moment it appears">Auto-save</button>
+  </div>
+  <input type="file" id="file" accept="application/json,.json">
 
   <footer id="status">Ready.</footer>
 

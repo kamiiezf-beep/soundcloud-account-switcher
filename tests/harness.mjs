@@ -65,6 +65,20 @@ function makeChrome(seed = []) {
         calls.remove.push(details);
         jar.delete(key(details));
       },
+      onChanged: {
+        _listener: null,
+        addListener(fn) {
+          chrome.cookies.onChanged._listener = fn;
+        },
+      },
+    },
+    commands: {
+      _listener: null,
+      onCommand: {
+        addListener(fn) {
+          chrome.commands._listener = fn;
+        },
+      },
     },
     tabs: {
       async query() {
@@ -103,10 +117,27 @@ function talk(chrome, msg) {
 
 function boot(seed) {
   const world = makeChrome(seed);
-  const quiet = { log: console.log, warn: () => {}, error: console.error };
-  const sandbox = { chrome: world.chrome, console: quiet, Promise, Date, Math, JSON, Error, String, Number, Boolean, Array, Object, Set, Map, RegExp };
+  const quiet = { log: console.log, warn: () => {}, error: console.error, info: () => {} };
+  // The worker debounces auto-capture with setTimeout. The harness runs it at 0
+  // so a test can observe the result without waiting 2.5 real seconds.
+  const timers = new Set();
+  const sandbox = {
+    chrome: world.chrome,
+    console: quiet,
+    setTimeout: (fn) => {
+      const handle = setTimeout(fn, 0);
+      timers.add(handle);
+      return handle;
+    },
+    clearTimeout: (handle) => {
+      clearTimeout(handle);
+      timers.delete(handle);
+    },
+    Promise, Date, Math, JSON, Error, String, Number, Boolean, Array, Object, Set, Map, RegExp,
+  };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: "background.js" });
+  world.settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   return world;
 }
 
@@ -238,6 +269,121 @@ console.log("=== unknown action ===");
   const { chrome } = boot(live("A"));
   const reply = await talk(chrome, { action: "nope" });
   check("refused", reply.ok === false && reply.error === "unknown action", JSON.stringify(reply));
+}
+
+console.log("=== export carries every cookie ===");
+{
+  const { chrome } = boot(live("A"));
+  await talk(chrome, { action: "save", label: "A" });
+  const reply = await talk(chrome, { action: "export" });
+  check("export ok", reply.ok, JSON.stringify(reply));
+  check("format tag", reply.backup.format === "soundcloud-account-switcher", reply.backup.format);
+  check("one account", reply.backup.accounts.length === 1, String(reply.backup.accounts.length));
+  const tokens = reply.backup.accounts[0].cookies.filter((c) => c.name === "oauth_token");
+  check("the session cookie is in it", tokens.length === 1 && tokens[0].value === "A", JSON.stringify(tokens));
+  check("a version is stamped", reply.backup.version === 1, String(reply.backup.version));
+}
+
+console.log("=== import merges without duplicating ===");
+{
+  const source = boot(live("A"));
+  await talk(source.chrome, { action: "save", label: "A" });
+  const exported = await talk(source.chrome, { action: "export" });
+
+  const target = boot(live("A"));
+  const first = await talk(target.chrome, { action: "import", backup: JSON.stringify(exported.backup) });
+  check("imported", first.ok && first.added === 1, JSON.stringify(first));
+
+  const again = await talk(target.chrome, { action: "import", backup: JSON.stringify(exported.backup) });
+  check("re-import is a no-op", again.ok && again.added === 0 && again.skipped === 1, JSON.stringify(again));
+
+  const status = await talk(target.chrome, { action: "status" });
+  check("still one account", status.accounts.length === 1, String(status.accounts.length));
+  check("label survived", status.accounts[0].label === "A", status.accounts[0].label);
+}
+
+console.log("=== import refuses junk ===");
+{
+  const { chrome } = boot(live("A"));
+  const notJson = await talk(chrome, { action: "import", backup: "{{{" });
+  check("bad json refused", notJson.ok === false && /not JSON/.test(notJson.error), JSON.stringify(notJson));
+
+  const wrongFormat = await talk(chrome, { action: "import", backup: JSON.stringify({ accounts: [] }) });
+  check("wrong format refused", wrongFormat.ok === false && /not a switcher backup/.test(wrongFormat.error), JSON.stringify(wrongFormat));
+
+  const noList = await talk(chrome, { action: "import", backup: JSON.stringify({ format: "soundcloud-account-switcher" }) });
+  check("missing list refused", noList.ok === false && /no account list/.test(noList.error), JSON.stringify(noList));
+}
+
+console.log("=== auto-capture takes a new session without being asked ===");
+{
+  const world = boot(live("A"));
+  await talk(world.chrome, { action: "save", label: "A" });
+
+  // Log in as B: the jar is rewritten and the worker sees the session cookie change.
+  world.jar.clear();
+  for (const cookie of live("B")) world.jar.set(key(cookie), cookie);
+  world.chrome.cookies.onChanged._listener({
+    removed: false,
+    cookie: { name: "oauth_token", value: "B", domain: ".soundcloud.com", path: "/" },
+  });
+  await world.settle();
+
+  const status = await talk(world.chrome, { action: "status" });
+  check("B was captured", status.accounts.length === 2, String(status.accounts.length));
+  const labels = status.accounts.map((a) => a.label).sort();
+  check("both accounts are there", labels.length === 2, JSON.stringify(labels));
+  const newest = status.accounts[status.accounts.length - 1];
+  check("active moved to B", status.activeId === newest.id, String(status.activeId));
+}
+
+console.log("=== auto-capture can be turned off, and ignores removals ===");
+{
+  const world = boot(live("A"));
+  await talk(world.chrome, { action: "save", label: "A" });
+  const off = await talk(world.chrome, { action: "autoCapture" });
+  check("toggled off", off.ok && off.autoCapture === false, JSON.stringify(off));
+
+  world.jar.clear();
+  for (const cookie of live("B")) world.jar.set(key(cookie), cookie);
+  world.chrome.cookies.onChanged._listener({
+    removed: false,
+    cookie: { name: "oauth_token", value: "B", domain: ".soundcloud.com", path: "/" },
+  });
+  await world.settle();
+  let status = await talk(world.chrome, { action: "status" });
+  check("nothing captured while off", status.accounts.length === 1, String(status.accounts.length));
+
+  // A removal is a logout, never a capture.
+  const world2 = boot(live("A"));
+  await talk(world2.chrome, { action: "save", label: "A" });
+  world2.chrome.cookies.onChanged._listener({
+    removed: true,
+    cookie: { name: "oauth_token", value: "A", domain: ".soundcloud.com", path: "/" },
+  });
+  await world2.settle();
+  status = await talk(world2.chrome, { action: "status" });
+  check("a removal is not a capture", status.accounts.length === 1, String(status.accounts.length));
+}
+
+console.log("=== the shortcut switches by slot ===");
+{
+  const world = boot(live("A"));
+  const a = await talk(world.chrome, { action: "save", label: "A" });
+  world.jar.clear();
+  for (const cookie of live("B")) world.jar.set(key(cookie), cookie);
+  await talk(world.chrome, { action: "save", label: "B" });
+
+  const before = [...world.jar.values()].find((c) => c.name === "oauth_token").value;
+  check("jar starts on B", before === "B", before);
+
+  world.chrome.commands._listener("switch-1");
+  await world.settle();
+  const after = [...world.jar.values()].find((c) => c.name === "oauth_token").value;
+  check("Alt+Shift+1 put A back", after === "A", after);
+
+  const status = await talk(world.chrome, { action: "status" });
+  check("active followed the shortcut", status.activeId === a.account.id, String(status.activeId));
 }
 
 console.log();

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "SoundCloud Account Switcher",
-  "version": "1.1.0",
-  "description": "Save the SoundCloud account you are logged into, and jump between saved accounts with one click.",
+  "version": "1.2.0",
+  "description": "Save every SoundCloud account you log into and jump between them with one click, one shortcut, or automatically.",
   "permissions": ["cookies", "storage", "tabs", "scripting"],
   "host_permissions": [
     "https://soundcloud.com/*",
@@ -14,5 +14,19 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "commands": {
+    "switch-1": {
+      "suggested_key": { "default": "Alt+Shift+1" },
+      "description": "Switch to the first saved account"
+    },
+    "switch-2": {
+      "suggested_key": { "default": "Alt+Shift+2" },
+      "description": "Switch to the second saved account"
+    },
+    "switch-3": {
+      "suggested_key": { "default": "Alt+Shift+3" },
+      "description": "Switch to the third saved account"
+    }
   }
 }

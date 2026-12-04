@@ -153,4 +153,104 @@ labelEl.addEventListener("keydown", (event) => {
   if (event.key === "Enter") save();
 });
 
+/* ----- export / import / auto-save ----- */
+
+const exportBtn = document.getElementById("export");
+const importBtn = document.getElementById("import");
+const autoBtn = document.getElementById("auto");
+const fileEl = document.getElementById("file");
+
+function stamp() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+    "-" + pad(now.getHours()) + pad(now.getMinutes())
+  );
+}
+
+async function doExport() {
+  if (busy) return;
+  setBusy(true);
+  const reply = await send("export");
+  setBusy(false);
+  if (!reply.ok) {
+    say(reply.error || "export failed", true);
+    return;
+  }
+  if (!reply.backup.accounts.length) {
+    say("Nothing saved yet, so there is nothing to export.", true);
+    return;
+  }
+  const text = JSON.stringify(reply.backup, null, 2);
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "soundcloud-accounts-" + stamp() + ".json";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  say(
+    "Exported " + reply.backup.accounts.length +
+    " account(s). That file holds every one of their cookies — keep it like a password."
+  );
+}
+
+async function doImport(file) {
+  if (busy || !file) return;
+  setBusy(true);
+  say("Reading " + file.name + "…");
+  let text;
+  try {
+    text = await file.text();
+  } catch (err) {
+    setBusy(false);
+    say("could not read that file", true);
+    return;
+  }
+  const reply = await send("import", { backup: text });
+  setBusy(false);
+  if (!reply.ok) {
+    say(reply.error || "import failed", true);
+    return;
+  }
+  say(
+    "Imported " + reply.added + " account(s)" +
+    (reply.skipped ? ", skipped " + reply.skipped + " already saved" : "") +
+    ". " + reply.accounts + " total."
+  );
+  await refresh();
+}
+
+async function syncAuto() {
+  const blob = await chrome.storage.local.get("autoCapture");
+  const on = blob.autoCapture !== false;
+  autoBtn.classList.toggle("on", on);
+  autoBtn.textContent = on ? "Auto-save on" : "Auto-save off";
+  autoBtn.title = on
+    ? "Every new SoundCloud session is saved as soon as it appears"
+    : "New sessions are not saved automatically";
+}
+
+exportBtn.addEventListener("click", doExport);
+importBtn.addEventListener("click", () => fileEl.click());
+fileEl.addEventListener("change", async () => {
+  const file = fileEl.files && fileEl.files[0];
+  fileEl.value = "";
+  await doImport(file);
+});
+autoBtn.addEventListener("click", async () => {
+  if (busy) return;
+  const reply = await send("autoCapture");
+  if (!reply.ok) {
+    say(reply.error || "could not change that setting", true);
+    return;
+  }
+  await syncAuto();
+  say(reply.autoCapture ? "Auto-save is on." : "Auto-save is off.");
+});
+
+syncAuto();
 refresh();
